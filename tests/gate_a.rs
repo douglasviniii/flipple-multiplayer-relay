@@ -75,7 +75,14 @@ async fn gate_a_routes_raw_ip_datagrams_in_both_directions() {
     )
     .unwrap();
     let relay_address = server.local_addr().unwrap();
-    let relay_task = tokio::spawn(Relay::new(verifier).serve(server));
+    let relay_task = tokio::spawn(
+        Relay::new(verifier)
+            .with_diagnostics(
+                flipple_multiplayer_relay::diagnostics::DiagnosticConfig::new(vec![1, 2, 3], 30)
+                    .unwrap(),
+            )
+            .serve(server),
+    );
 
     let (host_endpoint, host) = connect_peer(relay_address, certificate_der.clone(), 1).await;
     let (guest_endpoint, guest) = connect_peer(relay_address, certificate_der.clone(), 2).await;

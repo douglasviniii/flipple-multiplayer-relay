@@ -12,6 +12,7 @@ use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
 use crate::auth::{MAX_TICKET_LEN, TicketClaims, TicketVerifier, peer_id_for_ip};
+use crate::diagnostics::{DiagnosticConfig, RouteDiagnostics, RouteOutcome};
 use crate::wire::WireFrame;
 
 const AUTH_STREAM_LIMIT: usize = MAX_TICKET_LEN + 256;
@@ -41,6 +42,7 @@ type Networks = Arc<RwLock<HashMap<String, HashMap<u32, Peer>>>>;
 pub struct Relay {
     verifier: TicketVerifier,
     networks: Networks,
+    diagnostics: Option<DiagnosticConfig>,
 }
 
 impl Relay {
@@ -48,7 +50,13 @@ impl Relay {
         Self {
             verifier,
             networks: Arc::new(RwLock::new(HashMap::new())),
+            diagnostics: None,
         }
+    }
+
+    pub fn with_diagnostics(mut self, config: DiagnosticConfig) -> Self {
+        self.diagnostics = Some(config);
+        self
     }
 
     pub async fn serve(self, endpoint: Endpoint) -> Result<()> {
@@ -85,9 +93,22 @@ impl Relay {
         }
         let ticket_expiration = sleep(Duration::from_secs(ticket_lifetime));
         tokio::pin!(ticket_expiration);
+        let mut diagnostics = RouteDiagnostics::default();
+        let mut diagnostic_enabled = self
+            .diagnostics
+            .as_ref()
+            .is_some_and(|c| c.active_for(claims.peer_id));
+        let diagnostic_tick = sleep(Duration::from_secs(10));
+        tokio::pin!(diagnostic_tick);
 
         loop {
             let datagram = tokio::select! {
+                _ = &mut diagnostic_tick, if diagnostic_enabled => {
+                    diagnostics.flush(claims.peer_id);
+                    diagnostic_enabled = self.diagnostics.as_ref().is_some_and(|c| c.active_for(claims.peer_id));
+                    diagnostic_tick.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(10));
+                    continue;
+                }
                 _ = &mut ticket_expiration => {
                     info!(network_id = %claims.network_id, peer_id = claims.peer_id, "ticket lifetime ended");
                     connection.close(VarInt::from_u32(3), b"ticket expired");
@@ -123,17 +144,51 @@ impl Relay {
                         }
                     };
                     let target = self.lookup(&claims.network_id, frame.dst_peer).await;
+                    let encoded_size = encoded.len();
                     if let Some(target) = target {
-                        if target
-                            .max_datagram_size()
-                            .is_some_and(|limit| encoded.len() <= limit)
-                        {
-                            if let Err(error) = target.send_datagram(encoded) {
-                                debug!(network_id = %claims.network_id, dst_peer = frame.dst_peer, %error, "datagram dropped by QUIC send buffer");
+                        let limit = target.max_datagram_size();
+                        if limit.is_some_and(|limit| encoded.len() <= limit) {
+                            match target.send_datagram(encoded) {
+                                Ok(()) => {
+                                    if diagnostic_enabled {
+                                        diagnostics.record(
+                                            frame.dst_peer,
+                                            encoded_size,
+                                            limit,
+                                            RouteOutcome::Forwarded,
+                                        );
+                                    }
+                                }
+                                Err(error) => {
+                                    if diagnostic_enabled {
+                                        diagnostics.record(
+                                            frame.dst_peer,
+                                            encoded_size,
+                                            limit,
+                                            RouteOutcome::SendError,
+                                        );
+                                    }
+                                    debug!(network_id = %claims.network_id, dst_peer = frame.dst_peer, %error, "datagram dropped by QUIC send buffer");
+                                }
                             }
                         } else {
+                            if diagnostic_enabled {
+                                diagnostics.record(
+                                    frame.dst_peer,
+                                    encoded_size,
+                                    limit,
+                                    RouteOutcome::Oversize,
+                                );
+                            }
                             warn!(network_id = %claims.network_id, dst_peer = frame.dst_peer, "peer does not support this datagram size");
                         }
+                    } else if diagnostic_enabled {
+                        diagnostics.record(
+                            frame.dst_peer,
+                            encoded_size,
+                            None,
+                            RouteOutcome::MissingPeer,
+                        );
                     }
                 }
                 Err(error) => {
@@ -143,6 +198,9 @@ impl Relay {
             }
         }
 
+        if diagnostic_enabled {
+            diagnostics.flush(claims.peer_id);
+        }
         self.unregister(&claims.network_id, claims.peer_id, stable_id)
             .await;
         Ok(())

@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::Parser;
 use flipple_multiplayer_relay::auth::TicketVerifier;
+use flipple_multiplayer_relay::diagnostics::DiagnosticConfig;
 use flipple_multiplayer_relay::relay::Relay;
 use flipple_multiplayer_relay::tls;
 use quinn::Endpoint;
@@ -24,6 +25,18 @@ struct Args {
     ticket_key_id: String,
     #[arg(long, env = "MULTIPLAYER_TICKET_PUBLIC_KEY")]
     ticket_public_key: String,
+    #[arg(
+        long,
+        env = "MULTIPLAYER_RELAY_DIAGNOSTIC_PEERS",
+        value_delimiter = ','
+    )]
+    diagnostic_peers: Vec<u32>,
+    #[arg(
+        long,
+        env = "MULTIPLAYER_RELAY_DIAGNOSTIC_SECONDS",
+        default_value = "1800"
+    )]
+    diagnostic_seconds: u64,
 }
 
 #[tokio::main]
@@ -47,5 +60,12 @@ async fn main() -> Result<()> {
         tls::load_private_key(&args.private_key)?,
     )?;
     let endpoint = Endpoint::server(server_config, args.bind).context("bind QUIC relay")?;
-    Relay::new(verifier).serve(endpoint).await
+    let mut relay = Relay::new(verifier);
+    if !args.diagnostic_peers.is_empty() {
+        relay = relay.with_diagnostics(DiagnosticConfig::new(
+            args.diagnostic_peers,
+            args.diagnostic_seconds,
+        )?);
+    }
+    relay.serve(endpoint).await
 }

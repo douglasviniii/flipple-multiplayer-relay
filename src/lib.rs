@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod client;
+pub mod diagnostics;
 pub mod relay;
 pub mod tls;
 pub mod wire;
