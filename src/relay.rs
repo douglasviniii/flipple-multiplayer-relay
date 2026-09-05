@@ -12,7 +12,7 @@ use tokio::time::sleep;
 use tracing::{debug, info, warn};
 
 use crate::auth::{MAX_TICKET_LEN, TicketClaims, TicketVerifier, peer_id_for_ip};
-use crate::diagnostics::{DiagnosticConfig, RouteDiagnostics, RouteOutcome};
+use crate::diagnostics::{DiagnosticConfig, HeaderKey, RouteDiagnostics, RouteOutcome};
 use crate::wire::WireFrame;
 
 const AUTH_STREAM_LIMIT: usize = MAX_TICKET_LEN + 256;
@@ -129,6 +129,9 @@ impl Relay {
                         warn!(network_id = %claims.network_id, peer_id = claims.peer_id, "self-directed frame dropped");
                         continue;
                     }
+                    let original_header = diagnostic_enabled
+                        .then(|| HeaderKey::from_ipv4_udp(&frame.payload))
+                        .flatten();
                     let frame = match normalize_routed_packet(&claims, frame) {
                         Ok(frame) => frame,
                         Err(error) => {
@@ -136,6 +139,11 @@ impl Relay {
                             continue;
                         }
                     };
+                    // Only retain bounded header metadata after normal validation succeeds.
+                    // The original frame still goes through the same normalization and routing.
+                    if let Some(header) = original_header {
+                        diagnostics.record_header(header);
+                    }
                     let encoded = match frame.encode() {
                         Ok(encoded) => encoded,
                         Err(error) => {

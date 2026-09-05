@@ -20,6 +20,12 @@ New optional flags/environment variables enable metadata-only flow counters:
 - No game payload, token, private key, or authentication content is logged.
 
 Routing, MTU, authentication, ticket renewal and wire format are unchanged.
+The second diagnostic revision also counts up to 32 distinct IPv4/UDP header
+tuples per selected connection per interval, with one aggregate omitted count.
+It retains original source IP, destination IP and ports before normalization,
+but only records frames that pass the existing routing validation. No UDP
+payload, ICE credentials or game content is inspected or logged. This is to
+compare physical source addresses with the authenticated virtual address.
 Validate cargo fmt --check, cargo test --locked --all-targets and cargo clippy
 --locked --all-targets -- -D warnings on Windows and Linux. The three-peer
 integration test runs with diagnostics enabled.
