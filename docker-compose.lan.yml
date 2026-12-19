@@ -1,0 +1,31 @@
+services:
+  relay:
+    build:
+      context: .
+      dockerfile: Dockerfile.lan
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    environment:
+      HOST: 0.0.0.0
+      PORT: 30000
+      HEALTH_PORT: 30001
+      SESSION_TTL_MS: 30000
+      MAX_SESSIONS: 2000
+      MAX_GUESTS_PER_SESSION: 16
+      MAX_PACKETS_PER_SECOND: 120
+    ports:
+      - "30000:30000/udp"
+      - "30001:30001/tcp"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:30001/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

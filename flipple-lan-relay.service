@@ -1,0 +1,22 @@
+[Unit]
+Description=Flipple Realtime Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/flipple-lan-relay
+Environment=HOST=0.0.0.0
+Environment=PORT=30000
+Environment=HEALTH_PORT=30001
+Environment=MINE_CLASH_PATH=/mineclash
+Environment=FIRESTORE_DATABASE_ID=bett
+Environment=FIREBASE_DATABASE_URL=https://delvind.firebaseio.com
+ExecStart=/usr/bin/node /opt/flipple-lan-relay/server.js
+Restart=always
+RestartSec=3
+User=flipple
+Group=flipple
+
+[Install]
+WantedBy=multi-user.target
